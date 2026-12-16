@@ -296,3 +296,11 @@ tr.adm-row td{background:var(--sun-soft)}
 .pay-row b{font-size:15px}
 .payout-fs{border:1.5px dashed var(--line);border-radius:14px;padding:14px 18px 18px;margin:22px 0 0}
 .payout-fs legend{font-weight:800;padding:0 6px}
+.bubble.deleted{background:transparent;border:1.5px dashed var(--line);color:var(--muted);font-style:italic}
+.bubble.deleted.me{background:transparent;color:var(--muted);border-color:#BFD4FF}
+.bubble.sys{background:var(--sun-soft);border-color:#F5E3A0;color:var(--ink)}
+.bubble.sys.me{background:var(--sun-soft);color:var(--ink);border-color:#F5E3A0}
+.del-msg{background:none;border:0;padding:2px 0;color:inherit;opacity:.9;font:700 13px var(--body);cursor:pointer;text-decoration:underline}
+.bubble .del-msg{visibility:hidden}
+.bubble:hover .del-msg,.bubble:focus-within .del-msg{visibility:visible}
+@media (hover:none){.bubble .del-msg{visibility:visible}}

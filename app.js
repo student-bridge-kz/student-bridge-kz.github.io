@@ -653,7 +653,7 @@ async function viewMessages(appId) {
   const list = (convs || []).map((c) => `
     <a class="conv ${Number(appId) === c.application_id ? "on" : ""}" href="#/messages/${c.application_id}">
       ${avatar(c.other_name, c.other_id, 42)}
-      <div class="txt"><b>${esc(c.other_name || "Собеседник")}</b><span>${esc(c.task_title)}</span><span>${esc(c.last_body || "Нет сообщений")}</span></div>
+      <div class="txt"><b>${esc(c.other_name || "Собеседник")}</b><span>${esc(c.task_title)}</span><span>${c.last_body === "" ? "<i>Сообщение удалено</i>" : esc(c.last_body || "Нет сообщений")}</span></div>
       ${c.unread ? `<span class="dot">${c.unread}</span>` : ""}
     </a>`).join("");
 
@@ -686,19 +686,34 @@ async function openThread(appId) {
   if (window.innerWidth <= 820) box.querySelector("#backL").style.display = "inline";
 
   const msgsEl = box.querySelector("#msgs");
-  let lastId = 0;
-  const render = (rows) => {
-    if (!rows?.length) { if (!lastId) msgsEl.innerHTML = `<div class="chat-empty">Начните диалог: поздоровайтесь и уточните детали задачи.</div>`; return; }
-    if (!lastId) msgsEl.innerHTML = "";
-    msgsEl.insertAdjacentHTML("beforeend", rows.map((m) => `<div class="bubble ${m.sender_id === me ? "me" : ""}">${esc(m.body)}<time>${ftime(m.created_at)}</time></div>`).join(""));
-    lastId = rows[rows.length - 1].id;
-    msgsEl.scrollTop = msgsEl.scrollHeight;
+  const SYS = /^(📎 Работа сдана:|✏️ Нужны правки:|💸 Компания отметила перевод|✅ Вознаграждение получено)/;
+  let sig = "", lastId = 0;
+  const bubble = (m) => {
+    const mine = m.sender_id === me;
+    if (m.deleted_at) return `<div class="bubble deleted ${mine ? "me" : ""}">Сообщение удалено<time>${ftime(m.created_at)}</time></div>`;
+    const canDel = mine && !SYS.test(m.body || "");
+    return `<div class="bubble ${mine ? "me" : ""}${SYS.test(m.body || "") ? " sys" : ""}">${esc(m.body)}<time>${ftime(m.created_at)}${canDel ? ` <button type="button" class="del-msg" data-del="${m.id}" aria-label="Удалить сообщение">· Удалить</button>` : ""}</time></div>`;
   };
   const load = async () => {
-    const { data } = await sb.from("messages").select("*").eq("application_id", appId).gt("id", lastId).order("id");
-    if (data?.length) { render(data); if (data.some((m) => m.sender_id !== me)) { await sb.rpc("mark_read", { app_id: appId }); refreshUnread(); } }
-    else if (!lastId) render([]);
+    const { data } = await sb.from("messages").select("*").eq("application_id", appId).order("id");
+    const rows = data || [];
+    const newSig = rows.map((m) => m.id + (m.deleted_at ? "d" : "")).join(",");
+    if (newSig === sig) return;
+    const atBottom = msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 60;
+    const gotNew = rows.length && rows[rows.length - 1].id > lastId;
+    sig = newSig;
+    msgsEl.innerHTML = rows.length ? rows.map(bubble).join("") : `<div class="chat-empty">Начните диалог: поздоровайтесь и уточните детали задачи.</div>`;
+    if (gotNew || atBottom) msgsEl.scrollTop = msgsEl.scrollHeight;
+    if (gotNew && lastId && rows.some((m) => m.id > lastId && m.sender_id !== me)) { await sb.rpc("mark_read", { app_id: appId }); refreshUnread(); }
+    lastId = rows.length ? rows[rows.length - 1].id : 0;
   };
+  msgsEl.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-del]"); if (!b) return;
+    if (!confirm("Удалить сообщение? Собеседник увидит надпись «Сообщение удалено».")) return;
+    const { error } = await sb.rpc("delete_message", { msg_id: Number(b.dataset.del) });
+    if (error) return fail(error);
+    toast("Сообщение удалено"); await load();
+  });
   await load();
   await sb.rpc("mark_read", { app_id: appId }); refreshUnread();
   timers.push(setInterval(load, 4000));
