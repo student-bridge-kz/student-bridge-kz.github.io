@@ -282,3 +282,5 @@ code{background:#ECEFF5;padding:2px 6px;border-radius:6px;font-size:13px}
 .badge-v{display:inline-flex;align-items:center;gap:4px;background:var(--ok-bg);color:var(--ok);border-radius:999px;padding:3px 9px;font-size:12.5px;font-weight:800;vertical-align:1px}
 .notice.pending{background:var(--sky);color:var(--ink)}
 tr.adm-row td{background:var(--sun-soft)}
+.tk.closed{opacity:.62;background:var(--mist)}
+.tk.closed:hover{opacity:.85}

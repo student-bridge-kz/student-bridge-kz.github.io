@@ -254,7 +254,7 @@ async function viewHome() {
 function taskBoard(tasks, emptyText) {
   if (!tasks?.length) return `<div class="empty">${emptyText || "Открытых задач пока нет."} ${!state.profile || state.profile.role === "company" ? `<a href="#/${state.profile ? "new-task" : "signup/company"}">Разместите первую задачу</a>` : ""}</div>`;
   return `<div class="board">${tasks.map((t) => `
-    <a class="tk" href="#/task/${t.id}">
+    <a class="tk${t.status === "closed" ? " closed" : ""}" href="#/task/${t.id}">
       <div class="row"><span class="tag">${esc(t.category)}</span>${t.status === "closed" ? tag(["Закрыта", "grey"]) : ""}</div>
       <h3>${esc(t.title)}</h3>
       <p class="desc">${esc((t.description || "").slice(0, 130))}${(t.description || "").length > 130 ? "…" : ""}</p>
@@ -291,11 +291,12 @@ function peopleGrid(list) {
 // ---------- tasks ----------
 async function viewTasks() {
   const cat = qs().get("c") || "";
-  let q = sb.from("tasks").select("*").eq("status", "open").order("created_at", { ascending: false });
+  let q = sb.from("tasks").select("*").order("created_at", { ascending: false });
   if (cat) q = q.eq("category", cat);
-  const { data, error } = await q;
+  const { data: raw, error } = await q;
+  const data = [...(raw || []).filter((t) => t.status === "open"), ...(raw || []).filter((t) => t.status !== "open")];
   if (error) return fail(error);
-  app.innerHTML = `<div class="page-head"><h1>Задачи</h1><p class="muted">Открытые задачи от компаний. Откликнуться может любой зарегистрированный студент.</p></div>
+  app.innerHTML = `<div class="page-head"><h1>Задачи</h1><p class="muted">Задачи от компаний. На открытые задачи может откликнуться любой зарегистрированный студент, закрытые показаны для примера.</p></div>
     <div class="toolbar">
       <label class="sr" for="q">Поиск по задачам</label><input id="q" type="search" placeholder="Поиск: баннер, Python, SMM…">
       <div class="chips"><button class="chip ${!cat ? "on" : ""}" data-c="">Все</button>${CATEGORIES.map((c) => `<button class="chip ${cat === c ? "on" : ""}" data-c="${c}">${c}</button>`).join("")}</div>
@@ -315,7 +316,9 @@ async function viewTask(id) {
   const isOwner = p && p.id === t.company_id;
   let side = "";
 
-  if (!p) {
+  if (!p && t.status !== "open") {
+    side = `<div class="notice" style="background:#ECEFF5">Задача закрыта: компания больше не принимает отклики. <a href="#/tasks">Посмотреть открытые задачи</a></div>`;
+  } else if (!p) {
     side = `<div class="panel"><h3>Хотите выполнить эту задачу?</h3><p class="muted">Зарегистрируйтесь как студент — это бесплатно и займёт минуту.</p><div class="row"><a class="btn" href="#/signup/student">Зарегистрироваться</a><a class="btn line" href="#/login">Войти</a></div></div>`;
   } else if (p.role === "student") {
     const { data: mine } = await sb.from("applications").select("*").eq("task_id", id).eq("student_id", p.id).maybeSingle();
@@ -326,6 +329,8 @@ async function viewTask(id) {
         ${mine.status === "accepted" ? `<div class="notice">Компания выбрала вас. Обсудите детали в чате.</div>` : ""}
         ${rv ? `<div class="review"><div>${stars(rv.rating)}</div><p>${esc(rv.body || "")}</p><span class="muted small">Отзыв компании</span></div>` : ""}
         <div><a class="btn" href="#/messages/${mine.id}">Открыть чат с компанией</a></div></div>`;
+    } else if (t.status !== "open") {
+      side = `<div class="notice" style="background:#ECEFF5">Задача закрыта: компания больше не принимает отклики. <a href="#/tasks">Посмотреть открытые задачи</a></div>`;
     } else if (t.status === "open") {
       side = `<form class="panel" id="applyF"><h3>Откликнуться</h3>
         <label for="msg">Почему вы подходите? Добавьте ссылку на похожие работы</label>
