@@ -269,7 +269,7 @@ function coAvatar(name, id, size = 52) {
 function companyGrid(list) {
   return `<div class="people">${list.map((c) => `
     <a class="person" href="#/c/${c.id}">
-      <div class="top">${coAvatar(c.company_name, c.id)}<div><b>${esc(c.company_name || "Компания")}</b><div class="muted small">${esc(c.industry || "Сфера не указана")}</div></div></div>
+      <div class="top">${coAvatar(c.company_name, c.id)}<div><b>${esc(c.company_name || "Компания")}</b> <span class="badge-v" title="Компания проверена администратором">✓</span><div class="muted small">${esc(c.industry || "Сфера не указана")}</div></div></div>
       ${c.about ? `<p class="small" style="margin:0">${esc(c.about.slice(0, 120))}${c.about.length > 120 ? "…" : ""}</p>` : ""}
       <div class="row small" style="font-weight:700;margin-top:auto">
         ${c.open_tasks ? `<span class="tag ok">${c.open_tasks} ${plural(c.open_tasks, "открытая задача", "открытые задачи", "открытых задач")}</span>` : `<span class="tag grey">Нет открытых задач</span>`}
@@ -342,19 +342,21 @@ async function viewTask(id) {
     ]);
     const rmap = Object.fromEntries((revs || []).map((r) => [r.application_id, r]));
     applicants = `<div class="panel"><div class="row between"><h3 style="margin:0">Отклики (${apps?.length || 0})</h3>
-      ${isOwner ? `<button class="btn sm line" id="toggleT">${t.status === "open" ? "Закрыть задачу" : "Открыть снова"}</button>` : ""}</div>
+      ${isOwner || state.isAdmin ? `<div class="row"><button class="btn sm line" id="toggleT">${t.status === "open" ? "Закрыть задачу" : "Открыть снова"}</button></div>` : ""}</div>
       <div style="height:14px"></div>
       ${!apps?.length ? `<div class="empty">Откликов пока нет. Поделитесь ссылкой на задачу в чатах студентов.</div>` : `<div class="list">${apps.map((a) => applicantCard(a, rmap[a.id], isOwner)).join("")}</div>`}</div>`;
   }
 
   app.innerHTML = `<div class="mid stack">
     <a href="#/tasks" class="small">Все задачи</a>
+    ${isOwner && !p.verified ? `<div class="notice pending">Эту задачу пока видите только вы. Компания на проверке. Ваши задачи увидят студенты после того, как администратор Student Bridge подтвердит компанию — обычно в течение дня.</div>` : ""}
     <article class="panel">
       <div class="row"><span class="tag">${esc(t.category)}</span>${t.status === "closed" ? tag(["Закрыта", "grey"]) : tag(["Открыта", "ok"])}</div>
       <h1 style="font-size:clamp(26px,3.4vw,38px);margin-top:14px">${esc(t.title)}</h1>
       <div class="meta" style="margin-bottom:18px">${t.company_name ? `<a href="#/c/${t.company_id}">${esc(t.company_name)}</a>` : ""}${t.deadline ? `<span>Срок: до ${fdate(t.deadline)}</span>` : ""}${t.reward ? `<span>Вознаграждение: ${esc(t.reward)}</span>` : ""}<span>Опубликовано ${fdate(t.created_at)}</span></div>
       <p style="white-space:pre-wrap">${esc(t.description)}</p>
-      <button class="btn sm line" id="shareT">Скопировать ссылку на задачу</button>
+      <div class="row"><button class="btn sm line" id="shareT">Скопировать ссылку на задачу</button>${state.isAdmin ? `<a class="btn sm" href="#/edit-task/${t.id}">Редактировать задачу</a>` : ""}</div>
+      ${isOwner && !state.isAdmin ? `<p class="small muted" style="margin:12px 0 0">Нужно изменить условия задачи? <a href="${esc(C?.SUPPORT_LINK || "#")}" target="_blank" rel="noopener">Напишите администратору</a> — мы проверим и внесём правки.</p>` : ""}
     </article>
     ${side}${applicants}</div>`;
 
@@ -505,7 +507,8 @@ async function viewCompany(uid) {
     <section class="panel">
       <div class="prof-head">${coAvatar(c.company_name, c.id, 96)}
         <div style="flex:1;min-width:220px"><h1 style="font-size:clamp(26px,3.4vw,38px)">${esc(c.company_name)}</h1>
-          <div class="muted">${esc(c.industry || "Сфера не указана")}</div></div>
+          <div class="muted">${esc(c.industry || "Сфера не указана")}</div>
+          ${c.verified ? `<div style="margin-top:8px"><span class="badge-v">✓ Проверенная компания</span></div>` : `<div style="margin-top:8px"><span class="tag warn">На проверке</span></div>`}</div>
         <div class="row">${site ? `<a class="btn" href="${esc(site)}" target="_blank" rel="noopener">Сайт компании</a>` : ""}
           <button class="btn line" id="shareC">Скопировать ссылку</button></div>
       </div>
@@ -672,7 +675,7 @@ async function viewMe() {
     const { data } = await sb.from("tasks").select("*, applications(count)").eq("company_id", p.id).order("created_at", { ascending: false });
     body = `<div class="row between" style="margin-bottom:14px"><span class="muted">${data?.length || 0} ${plural(data?.length || 0, "задача", "задачи", "задач")}</span><a class="btn sm" href="#/new-task">Разместить задачу</a></div>
       ${!data?.length ? `<div class="empty">У вас пока нет задач. <a href="#/new-task">Разместите первую</a> — это бесплатно.</div>` :
-      `<div class="list">${data.map((t) => `<a class="item" href="#/task/${t.id}"><div><b>${esc(t.title)}</b><div class="muted small">${esc(t.category)}, ${fdate(t.created_at)}</div></div><div class="row"><span class="tag">${t.applications?.[0]?.count || 0} ${plural(t.applications?.[0]?.count || 0, "отклик", "отклика", "откликов")}</span>${t.status === "open" ? tag(["Открыта", "ok"]) : tag(["Закрыта", "grey"])}</div></a>`).join("")}</div>`}`;
+      `<div class="list">${data.map((t) => `<div class="item"><div><a href="#/task/${t.id}"><b>${esc(t.title)}</b></a><div class="muted small">${esc(t.category)}, ${fdate(t.created_at)}</div></div><div class="row"><span class="tag">${t.applications?.[0]?.count || 0} ${plural(t.applications?.[0]?.count || 0, "отклик", "отклика", "откликов")}</span>${t.status === "open" ? tag(["Открыта", "ok"]) : tag(["Закрыта", "grey"])}${state.isAdmin ? `<a class="btn sm line" href="#/edit-task/${t.id}">Редактировать</a>` : ""}</div></div>`).join("")}</div>`}`;
   } else {
     const { data } = await sb.from("applications").select("*, task:tasks(*)").eq("student_id", p.id).order("created_at", { ascending: false });
     body = !data?.length ? `<div class="empty">Вы ещё не откликались. <a href="#/tasks">Посмотрите открытые задачи</a></div>` :
@@ -681,7 +684,8 @@ async function viewMe() {
 
   const needsProfile = p.role === "student" ? !p.skills : !p.contact || !p.about || !p.industry;
   app.innerHTML = `<div class="mid">
-    ${welcome ? `<div class="notice" style="margin-bottom:18px">Аккаунт создан. ${p.role === "student" ? "Заполните профиль — компании смотрят навыки и портфолио." : "Разместите первую задачу — это бесплатно."}</div>` : ""}
+    ${welcome ? `<div class="notice" style="margin-bottom:18px">Аккаунт создан. ${p.role === "student" ? "Заполните профиль — компании смотрят навыки и портфолио." : "Заполните профиль компании и разместите первую задачу. Мы проверим компанию, и задача станет видна студентам."}</div>` : ""}
+    ${p.role === "company" && !p.verified ? `<div class="notice pending" style="margin-bottom:18px">Компания на проверке. Ваши задачи увидят студенты после того, как администратор Student Bridge подтвердит компанию — обычно в течение дня. Чтобы проверка прошла быстрее, заполните в профиле сферу, сайт и описание.</div>` : ""}
     <div class="prof-head" style="margin-bottom:20px">${avatar(p.role === "company" ? p.company_name : p.full_name, p.id, 64)}
       <div style="flex:1"><h1 style="font-size:clamp(24px,3vw,34px)">${esc(p.role === "company" ? p.company_name || p.full_name : p.full_name)}</h1>
       <div class="muted">${p.role === "company" ? "Кабинет компании" : "Кабинет студента"}, ${esc(p.email)}</div></div>
@@ -737,7 +741,8 @@ function viewNewTask() {
       <div id="aiTips" class="ai-tips" hidden></div>
     </section>
     <form class="panel" id="f">
-    <h2>Новая задача</h2><p class="muted">Небольшой практический проект на 1–2 недели. Размещение бесплатное.</p>
+    ${!p.verified ? `<div class="notice pending" style="margin-bottom:16px">Компания на проверке. Ваши задачи увидят студенты после того, как администратор Student Bridge подтвердит компанию — обычно в течение дня. Задачу можно разместить уже сейчас.</div>` : ""}
+    <h2>Новая задача</h2><p class="muted">Небольшой практический проект на 1–2 недели. Размещение бесплатное. Проверьте условия перед публикацией: после неё изменить их сможет только администратор, чтобы условия для студентов оставались честными.</p>
     <label for="t1">Название</label><input id="t1" name="title" required placeholder="Например: дизайн 3 баннеров для Instagram">
     <div class="grid2"><div><label for="t2">Категория</label><select id="t2" name="category">${CATEGORIES.map((c) => `<option>${c}</option>`).join("")}</select></div>
     <div><label for="t3">Срок</label><input id="t3" name="deadline" type="date"></div></div>
@@ -773,10 +778,42 @@ function viewNewTask() {
   };
 }
 
+async function viewEditTask(id) {
+  const p = state.profile;
+  if (!p) return go("#/login");
+  const { data: t } = await sb.from("tasks").select("*").eq("id", id).maybeSingle();
+  if (!t) { app.innerHTML = `<div class="empty">Задача не найдена. <a href="#/me">В кабинет</a></div>`; return; }
+  if (!state.isAdmin) { app.innerHTML = `<div class="empty">Условия задачи может изменить только администратор Student Bridge. <a href="${esc(C?.SUPPORT_LINK || "#")}" target="_blank" rel="noopener">Написать администратору</a></div>`; return; }
+  const { count } = await sb.from("applications").select("id", { count: "exact", head: true }).eq("task_id", id);
+  app.innerHTML = `<div class="mid stack">
+    <a href="#/task/${t.id}" class="small">Вернуться к задаче</a>
+    ${count ? `<div class="notice">На задачу уже ${count} ${plural(count, "отклик", "отклика", "откликов")}. Если меняете суть задачи, предупредите студентов в чате.</div>` : ""}
+    <form class="panel" id="f">
+    <h2>Редактировать задачу</h2><p class="muted">Вы редактируете как администратор. Компания «${esc(t.company_name || "")}» увидит изменения на странице задачи.</p>
+    <label for="t1">Название</label><input id="t1" name="title" required value="${esc(t.title)}">
+    <div class="grid2"><div><label for="t2">Категория</label><select id="t2" name="category">${CATEGORIES.map((c) => `<option ${c === t.category ? "selected" : ""}>${c}</option>`).join("")}</select></div>
+    <div><label for="t3">Срок</label><input id="t3" name="deadline" type="date" value="${esc(t.deadline || "")}"></div></div>
+    <label for="t4">Что нужно сделать и какой результат ожидаете</label><textarea id="t4" name="description" required style="min-height:200px">${esc(t.description)}</textarea>
+    <label for="t5">Вознаграждение, если есть</label><input id="t5" name="reward" value="${esc(t.reward || "")}" placeholder="Оплата, рекомендательное письмо, стажировка">
+    <label class="check"><input type="checkbox" name="open" ${t.status === "open" ? "checked" : ""}> <span>Задача открыта для откликов</span></label>
+    <div class="row" style="margin-top:20px"><button class="btn">Сохранить изменения</button><a class="btn line" href="#/task/${t.id}">Отмена</a></div>
+    </form></div>`;
+  app.querySelector("#f").onsubmit = async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const upd = { title: d.title.trim(), category: d.category, description: d.description, reward: d.reward || null,
+      deadline: d.deadline || null, status: e.target.querySelector("[name=open]").checked ? "open" : "closed" };
+    const { error } = await sb.from("tasks").update(upd).eq("id", t.id);
+    if (error) return fail(error);
+    toast("Изменения сохранены"); go(`#/task/${t.id}`);
+  };
+}
+
 // ---------- admin ----------
 async function viewAdmin() {
   if (!state.isAdmin) { app.innerHTML = `<div class="empty">Нет доступа. Добавьте свою почту в таблицу <code>admins</code> в Supabase.</div>`; return; }
   const tab = qs().get("t") || "users";
+  const { count: pendingCos } = await sb.from("profiles").select("id", { count: "exact", head: true }).eq("role", "company").eq("verified", false);
   const { data: s, error } = await sb.rpc("admin_stats");
   if (error) return fail(error);
 
@@ -790,15 +827,35 @@ async function viewAdmin() {
       <div class="legend"><span><i style="background:var(--blue)"></i>студенты</span><span><i style="background:var(--ink)"></i>компании</span></div>` : `<div class="empty">Регистраций пока нет</div>`;
 
   let body = "";
-  if (tab === "apps") {
+  if (tab === "cos") {
+    const { data } = await sb.from("profiles").select("*, tasks(count)").eq("role", "company").order("verified").order("created_at", { ascending: false });
+    body = `<p class="muted small" style="margin-top:0">Задачи компании видны студентам только после подтверждения. Проверьте, что это реальный бизнес: название, сайт или Instagram, описание.</p>
+      <div class="tablewrap"><table><tr><th>Дата</th><th>Компания</th><th>Почта</th><th>Сайт</th><th>Задач</th><th>Статус</th><th></th></tr>
+      ${(data || []).map((c) => { const site = safeUrl(c.website); return `<tr><td>${fdate(c.created_at)}</td>
+        <td><a href="#/c/${c.id}"><b>${esc(c.company_name || c.full_name)}</b></a><div class="muted small">${esc(c.industry || "сфера не указана")}</div>${c.about ? `<div class="small" style="max-width:300px">${esc(c.about.slice(0, 140))}${c.about.length > 140 ? "…" : ""}</div>` : `<div class="small muted">описания нет</div>`}</td>
+        <td class="small">${esc(c.email)}</td>
+        <td class="small">${site ? `<a href="${esc(site)}" target="_blank" rel="noopener">открыть</a>` : "—"}</td>
+        <td>${c.tasks?.[0]?.count || 0}</td>
+        <td>${c.verified ? tag(["Проверена", "ok"]) : tag(["Ждёт проверки", "warn"])}</td>
+        <td>${c.verified ? `<button class="btn sm line" data-verify="${c.id}" data-v="0">Снять</button>` : `<button class="btn sm ok" data-verify="${c.id}" data-v="1">Подтвердить</button>`}</td></tr>`; }).join("")}</table></div>
+      ${!data?.length ? `<div class="empty">Компаний пока нет</div>` : ""}`;
+  } else if (tab === "apps") {
     const { data } = await sb.from("applications").select("*, student:profiles!applications_student_id_fkey(full_name,email), task:tasks(title,company_name)").order("created_at", { ascending: false });
     body = `<div class="tablewrap"><table><tr><th>Дата</th><th>Студент</th><th>Задача</th><th>Компания</th><th>Статус</th></tr>
       ${(data || []).map((a) => `<tr><td>${fdate(a.created_at)}</td><td>${esc(a.student?.full_name)}<div class="muted small">${esc(a.student?.email)}</div></td><td><a href="#/task/${a.task_id}">${esc(a.task?.title)}</a></td><td>${esc(a.task?.company_name)}</td><td>${tag(APP_STATUS[a.status])}</td></tr>`).join("")}</table></div>
       ${!data?.length ? `<div class="empty">Откликов пока нет</div>` : ""}`;
   } else if (tab === "users") {
-    const { data } = await sb.from("profiles").select("*").order("created_at", { ascending: false });
-    body = `<div class="tablewrap"><table><tr><th>Дата</th><th>Имя или компания</th><th>Почта</th><th>Роль</th><th>Навыки или контакт</th></tr>
-      ${(data || []).map((u) => `<tr><td>${fdate(u.created_at)}</td><td>${u.role === "student" ? `<a href="#/u/${u.id}">${esc(u.full_name)}</a>` : esc(u.company_name || u.full_name)}</td><td>${esc(u.email)}</td><td>${u.role === "company" ? tag(["Компания", "grey"]) : tag(["Студент", ""])}</td><td class="small">${esc(u.skills || u.contact || u.university || "")}</td></tr>`).join("")}</table></div>`;
+    const [{ data }, { data: adm }] = await Promise.all([
+      sb.from("profiles").select("*").order("created_at", { ascending: false }),
+      sb.from("admins").select("email"),
+    ]);
+    const admSet = new Set((adm || []).map((a) => a.email.toLowerCase()));
+    const isAdm = (u) => admSet.has(String(u.email || "").toLowerCase());
+    const rows = [...(data || []).filter(isAdm), ...(data || []).filter((u) => !isAdm(u))];
+    const admCount = rows.filter(isAdm).length;
+    body = `<p class="muted small" style="margin-top:0">Всего аккаунтов: ${rows.length}. Из них админов: ${admCount} — они не учитываются в статистике.</p>
+      <div class="tablewrap"><table><tr><th>Дата</th><th>Имя или компания</th><th>Почта</th><th>Роль</th><th>Навыки или контакт</th></tr>
+      ${rows.map((u) => `<tr${isAdm(u) ? ' class="adm-row"' : ""}><td>${fdate(u.created_at)}</td><td>${u.role === "student" ? `<a href="#/u/${u.id}">${esc(u.full_name)}</a>` : esc(u.company_name || u.full_name)}</td><td>${esc(u.email)}</td><td><div class="row" style="gap:6px">${isAdm(u) ? tag(["Админ", "sun"]) : ""}${u.role === "company" ? tag(["Компания", "grey"]) : tag(["Студент", ""])}</div></td><td class="small">${esc(u.skills || u.contact || u.university || "")}</td></tr>`).join("")}</table></div>`;
   } else if (tab === "reviews") {
     const { data } = await sb.from("reviews").select("*, task:tasks(title,company_name), student:profiles!reviews_student_id_fkey(full_name)").order("created_at", { ascending: false });
     body = `<div class="tablewrap"><table><tr><th>Дата</th><th>Студент</th><th>Компания и задача</th><th>Оценка</th><th>Отзыв</th></tr>
@@ -806,8 +863,22 @@ async function viewAdmin() {
       ${!data?.length ? `<div class="empty">Отзывов пока нет</div>` : ""}`;
   } else {
     const { data } = await sb.from("tasks").select("*, applications(count)").order("created_at", { ascending: false });
-    body = `<div class="tablewrap"><table><tr><th>Дата</th><th>Задача</th><th>Компания</th><th>Отклики</th><th>Статус</th></tr>
-      ${(data || []).map((t) => `<tr><td>${fdate(t.created_at)}</td><td><a href="#/task/${t.id}">${esc(t.title)}</a><div class="muted small">${esc(t.category)}</div></td><td>${esc(t.company_name)}</td><td>${t.applications?.[0]?.count || 0}</td><td>${t.status === "open" ? "открыта" : "закрыта"}</td></tr>`).join("")}</table></div>`;
+    const today = new Date().toISOString().slice(0, 10);
+    const isOverdue = (t) => t.status === "open" && t.deadline && t.deadline < today;
+    const filter = qs().get("f") || "all";
+    const overdue = (data || []).filter(isOverdue);
+    const rows = (data || []).filter((t) => filter === "open" ? t.status === "open" : filter === "closed" ? t.status !== "open" : filter === "overdue" ? isOverdue(t) : true);
+    body = `<div class="row between" style="margin-bottom:14px">
+        <div class="chips">${[["all", "Все"], ["open", "Открытые"], ["overdue", `Срок прошёл (${overdue.length})`], ["closed", "Закрытые"]].map(([k, l]) => `<button class="chip ${filter === k ? "on" : ""}" data-f="${k}">${l}</button>`).join("")}</div>
+        ${overdue.length ? `<button class="btn sm bad" id="closeOverdue">Закрыть все просроченные (${overdue.length})</button>` : ""}
+      </div>
+      <div class="tablewrap"><table><tr><th>Дата</th><th>Задача</th><th>Компания</th><th>Срок</th><th>Отклики</th><th>Статус</th><th></th></tr>
+      ${rows.map((t) => `<tr><td>${fdate(t.created_at)}</td><td><a href="#/task/${t.id}">${esc(t.title)}</a><div class="muted small">${esc(t.category)}</div></td><td>${esc(t.company_name)}</td>
+        <td>${t.deadline ? fdate(t.deadline) : "—"}${isOverdue(t) ? `<div>${tag(["Срок прошёл", "warn"])}</div>` : ""}</td>
+        <td>${t.applications?.[0]?.count || 0}</td>
+        <td>${t.status === "open" ? tag(["Открыта", "ok"]) : tag(["Закрыта", "grey"])}</td>
+        <td><div class="row" style="flex-wrap:nowrap"><button class="btn sm ${t.status === "open" ? "bad" : "line"}" data-toggle="${t.id}" data-st="${t.status}">${t.status === "open" ? "Закрыть" : "Открыть"}</button><a class="btn sm line" href="#/edit-task/${t.id}">Изменить</a></div></td></tr>`).join("")}</table></div>
+      ${!rows.length ? `<div class="empty">Задач в этом списке нет</div>` : ""}`;
   }
 
   app.innerHTML = `
@@ -815,6 +886,7 @@ async function viewAdmin() {
       <div><h1 style="font-size:clamp(26px,3.4vw,38px);margin:0">Статистика</h1><p class="muted" style="margin:6px 0 0">Данные на ${new Date().toLocaleString("ru-RU")}. Аккаунты админов не учитываются.</p></div>
       <div class="row"><button class="btn sm line" data-csv="profiles">CSV: пользователи</button><button class="btn sm line" data-csv="applications">CSV: отклики</button><button class="btn sm line" data-csv="reviews">CSV: отзывы</button></div>
     </div>
+    ${pendingCos && tab !== "cos" ? `<div class="notice pending" style="margin-bottom:16px">${pendingCos} ${plural(pendingCos, "компания ждёт", "компании ждут", "компаний ждут")} проверки. <a href="#/admin?t=cos">Проверить</a></div>` : ""}
     <div class="kpis">
       <div class="kpi hl"><span>Пользователей</span><b>${s.users}</b></div>
       <div class="kpi"><span>Студентов</span><b>${s.students}</b></div>
@@ -831,10 +903,35 @@ async function viewAdmin() {
       ${s.ai_uses != null ? `<div class="kpi hl"><span>Задач составлено с ИИ</span><b>${s.ai_uses}</b></div><div class="kpi"><span>Компаний пользовались ИИ</span><b>${s.ai_companies}</b></div>` : ""}
     </div>
     <div class="panel" style="margin-bottom:18px"><h3>Регистрации по дням</h3>${chart}</div>
-    <div class="tabs">${[["users", "Пользователи"], ["apps", "Отклики"], ["tasks", "Задачи"], ["reviews", "Отзывы"]].map(([k, l]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="tabs">${[["users", "Пользователи"], ["cos", `Компании${pendingCos ? ` <span class="dot">${pendingCos}</span>` : ""}`], ["apps", "Отклики"], ["tasks", "Задачи"], ["reviews", "Отзывы"]].map(([k, l]) => `<button data-t="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
     <div class="panel">${body}</div>`;
   app.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => go("#/admin?t=" + b.dataset.t));
   app.querySelectorAll("[data-csv]").forEach((b) => b.onclick = () => exportCsv(b.dataset.csv));
+  app.querySelectorAll("[data-verify]").forEach((b) => b.onclick = async () => {
+    const on = b.dataset.v === "1";
+    if (!on && !confirm("Снять подтверждение? Задачи компании пропадут из ленты для студентов.")) return;
+    b.disabled = true;
+    const { error } = await sb.from("profiles").update({ verified: on }).eq("id", b.dataset.verify);
+    if (error) { b.disabled = false; return fail(error); }
+    toast(on ? "Компания подтверждена, её задачи видны студентам" : "Подтверждение снято"); viewAdmin();
+  });
+  app.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => go("#/admin?t=tasks" + (b.dataset.f !== "all" ? "&f=" + b.dataset.f : "")));
+  app.querySelectorAll("[data-toggle]").forEach((b) => b.onclick = async () => {
+    const closing = b.dataset.st === "open";
+    if (closing && !confirm("Закрыть задачу? Студенты больше не смогут на неё откликаться. Открыть снова можно в любой момент.")) return;
+    b.disabled = true;
+    const { error } = await sb.from("tasks").update({ status: closing ? "closed" : "open" }).eq("id", b.dataset.toggle);
+    if (error) { b.disabled = false; return fail(error); }
+    toast(closing ? "Задача закрыта" : "Задача снова открыта"); viewAdmin();
+  });
+  app.querySelector("#closeOverdue")?.addEventListener("click", async (e) => {
+    const today = new Date().toISOString().slice(0, 10);
+    if (!confirm("Закрыть все открытые задачи, у которых прошёл срок?")) return;
+    e.target.disabled = true;
+    const { data, error } = await sb.from("tasks").update({ status: "closed" }).eq("status", "open").lt("deadline", today).select("id");
+    if (error) { e.target.disabled = false; return fail(error); }
+    toast(`Закрыто задач: ${data?.length || 0}`); viewAdmin();
+  });
 }
 
 async function exportCsv(table) {
@@ -872,6 +969,7 @@ async function route() {
       case "login": return viewLogin();
       case "me": return await viewMe();
       case "new-task": return viewNewTask();
+      case "edit-task": return await viewEditTask(Number(parts[1]));
       case "admin": return await viewAdmin();
       default: return await viewHome();
     }
