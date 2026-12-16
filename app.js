@@ -33,7 +33,13 @@ function fail(error) { console.error(error); toast(error?.message || "Что-т�
 const APP_STATUS = {
   pending: ["На рассмотрении", "warn"], accepted: ["Выбран(а)", "ok"],
   rejected: ["Отклонён", "grey"], completed: ["Выполнено", "sun"],
+  submitted: ["Работа сдана", ""], revision: ["Нужны правки", "warn"],
 };
+const normPhone = (v) => { let d = String(v || "").replace(/\D/g, ""); if (d.length === 11 && d[0] === "8") d = "7" + d.slice(1); if (d.length === 10 && d[0] === "7") d = "7" + d; return d.length === 11 && d[0] === "7" ? "+" + d : null; };
+const fmtPhone = (p) => (p ? p.replace(/^\+7(\d{3})(\d{3})(\d{2})(\d{2})$/, "+7 $1 $2 $3 $4") : "");
+const money = (n) => `${Number(n || 0).toLocaleString("ru-RU")} ₸`;
+const guessAmount = (r) => { const m = String(r || "").replace(/\s/g, "").match(/\d{3,7}/); return m ? Number(m[0]) : ""; };
+const linkLabel = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return "ссылка"; } };
 const tag = ([t, c]) => `<span class="tag ${c}">${esc(t)}</span>`;
 const AV_COLORS = ["#4C8DFF", "#FFD84D", "#8FB8FF", "#FFE58A", "#BFD4FF"];
 function avatar(name, id, size = 44) {
@@ -323,12 +329,34 @@ async function viewTask(id) {
   } else if (p.role === "student") {
     const { data: mine } = await sb.from("applications").select("*").eq("task_id", id).eq("student_id", p.id).maybeSingle();
     if (mine) {
-      const { data: rv } = await sb.from("reviews").select("*").eq("application_id", mine.id).maybeSingle();
+      const [{ data: rv }, { data: myPayout }] = await Promise.all([
+        sb.from("reviews").select("*").eq("application_id", mine.id).maybeSingle(),
+        sb.from("payout_details").select("user_id").eq("user_id", p.id).maybeSingle(),
+      ]);
       side = `<div class="panel stack"><div class="row between"><h3 style="margin:0">Ваш отклик</h3>${tag(APP_STATUS[mine.status])}</div>
         <p class="muted" style="white-space:pre-wrap">${esc(mine.message)}</p>
-        ${mine.status === "accepted" ? `<div class="notice">Компания выбрала вас. Обсудите детали в чате.</div>` : ""}
+        ${mine.status === "accepted" ? `<div class="notice">Компания выбрала вас. Обсудите детали в чате, а когда работа будет готова, сдайте её ниже.</div>` : ""}
+        ${mine.status === "revision" ? `<div class="notice">Компания просит правки:<br><b style="white-space:pre-wrap">${esc(mine.feedback || "")}</b><br>Исправьте работу и сдайте её снова.</div>` : ""}
+        ${mine.submission_url && ["submitted", "completed"].includes(mine.status) ? `<div class="work-box"><div class="small muted">${mine.status === "completed" ? "Сданная работа" : `Работа сдана ${fdate(mine.submitted_at)}, ждём ответа компании`}</div>
+          <a class="btn sm" href="${esc(safeUrl(mine.submission_url))}" target="_blank" rel="noopener">Открыть работу (${esc(linkLabel(mine.submission_url))})</a>
+          ${mine.submission_note ? `<p class="small" style="margin:8px 0 0;white-space:pre-wrap">${esc(mine.submission_note)}</p>` : ""}</div>` : ""}
+        ${["accepted", "revision", "submitted"].includes(mine.status) ? `
+        <form id="submitF" class="work-form" ${mine.status === "submitted" ? "hidden" : ""}>
+          <h3 style="margin:0">${mine.status === "revision" ? "Сдать исправленную работу" : mine.status === "submitted" ? "Обновить сданную работу" : "Сдать работу"}</h3>
+          <label for="wu">Ссылка на готовую работу</label>
+          <input id="wu" name="url" type="url" required placeholder="https://drive.google.com/… или Figma, Behance, Canva, GitHub" value="${esc(mine.status === "submitted" ? mine.submission_url || "" : "")}">
+          <p class="small muted" style="margin:6px 0 0">Проверьте, что доступ по ссылке открыт: в Google Drive — «Все, у кого есть ссылка».</p>
+          <label for="wn">Комментарий для компании (необязательно)</label>
+          <textarea id="wn" name="note" maxlength="1000" placeholder="Что сделано, на что обратить внимание">${esc(mine.status === "submitted" ? mine.submission_note || "" : "")}</textarea>
+          <div style="height:12px"></div><button class="btn sun">${mine.status === "revision" ? "Сдать исправленную работу" : "Сдать работу"}</button>
+        </form>
+        ${mine.status === "submitted" ? `<button class="btn sm line" id="editSub">Изменить ссылку или комментарий</button>` : ""}` : ""}
         ${rv ? `<div class="review"><div>${stars(rv.rating)}</div><p>${esc(rv.body || "")}</p><span class="muted small">Отзыв компании</span></div>` : ""}
-        <div><a class="btn" href="#/messages/${mine.id}">Открыть чат с компанией</a></div></div>`;
+        ${mine.status === "completed" && mine.received_at ? `<div class="pay-box ok">✅ Вознаграждение получено: <b>${money(mine.payout_amount)}</b></div>` : ""}
+        ${mine.status === "completed" && mine.paid_at && !mine.received_at ? `<div class="pay-box"><div>💸 Компания отметила перевод <b>${money(mine.payout_amount)}</b>. Проверьте Kaspi: в сообщении к переводу может быть код задачи <b>SB-${mine.id}</b>.</div>
+          <div class="row" style="margin-top:10px"><button class="btn ok" id="gotPay">Деньги получены</button><a class="btn line" href="#/messages/${mine.id}">Не пришли? Написать компании</a></div></div>` : ""}
+        ${mine.status === "completed" && !mine.paid_at && !myPayout && t.reward ? `<div class="pay-box">Если за задачу платят деньгами, укажите <a href="#/me?t=profile">Kaspi для выплат в профиле</a>. Номер увидит только эта компания.</div>` : ""}
+        <div><a class="btn line" href="#/messages/${mine.id}">Открыть чат с компанией</a></div></div>`;
     } else if (t.status !== "open") {
       side = `<div class="notice" style="background:#ECEFF5">Задача закрыта: компания больше не принимает отклики. <a href="#/tasks">Посмотреть открытые задачи</a></div>`;
     } else if (t.status === "open") {
@@ -346,10 +374,12 @@ async function viewTask(id) {
       sb.from("reviews").select("*").eq("task_id", id),
     ]);
     const rmap = Object.fromEntries((revs || []).map((r) => [r.application_id, r]));
+    const pmap = {};
+    if (isOwner) await Promise.all((apps || []).filter((a) => a.status === "completed").map(async (a) => { const { data } = await sb.rpc("payout_info", { app_id: a.id }); pmap[a.id] = data; }));
     applicants = `<div class="panel"><div class="row between"><h3 style="margin:0">Отклики (${apps?.length || 0})</h3>
       ${isOwner || state.isAdmin ? `<div class="row"><button class="btn sm line" id="toggleT">${t.status === "open" ? "Закрыть задачу" : "Открыть снова"}</button></div>` : ""}</div>
       <div style="height:14px"></div>
-      ${!apps?.length ? `<div class="empty">Откликов пока нет. Поделитесь ссылкой на задачу в чатах студентов.</div>` : `<div class="list">${apps.map((a) => applicantCard(a, rmap[a.id], isOwner)).join("")}</div>`}</div>`;
+      ${!apps?.length ? `<div class="empty">Откликов пока нет. Поделитесь ссылкой на задачу в чатах студентов.</div>` : `<div class="list">${apps.map((a) => applicantCard(a, rmap[a.id], isOwner, pmap[a.id], t)).join("")}</div>`}</div>`;
   }
 
   app.innerHTML = `<div class="mid stack">
@@ -371,6 +401,44 @@ async function viewTask(id) {
     const { error } = await sb.from("applications").insert({ task_id: t.id, student_id: p.id, message: formData(e.target).message });
     if (error) return fail(error);
     toast("Отклик отправлен"); viewTask(id);
+  });
+  app.querySelector("#gotPay")?.addEventListener("click", async () => {
+    if (!confirm("Подтвердить, что деньги пришли на ваш Kaspi?")) return;
+    const { data: mineNow } = await sb.from("applications").select("id").eq("task_id", t.id).eq("student_id", p.id).maybeSingle();
+    const { error } = await sb.rpc("confirm_received", { app_id: mineNow.id });
+    if (error) return fail(error);
+    toast("Спасибо! Получение подтверждено"); viewTask(id);
+  });
+  app.querySelectorAll("[data-copy]").forEach((b) => b.onclick = () => { navigator.clipboard?.writeText(b.dataset.copy); toast("Скопировано"); });
+  app.querySelectorAll("[data-payopen]").forEach((b) => b.onclick = () => { app.querySelector(`#pay-${b.dataset.payopen}`).hidden = false; b.hidden = true; });
+  app.querySelectorAll("form[data-payform]").forEach((f) => f.onsubmit = async (e) => {
+    e.preventDefault();
+    const amount = Number(String(formData(f).amount).replace(/\D/g, ""));
+    if (!amount) return toast("Укажите сумму перевода", true);
+    if (!confirm(`Вы перевели студенту ${money(amount)}? Студент получит уведомление и подтвердит получение.`)) return;
+    const { error } = await sb.rpc("mark_paid", { app_id: Number(f.dataset.payform), amount });
+    if (error) return fail(error);
+    toast("Перевод отмечен. Ждём подтверждения студента"); viewTask(id);
+  });
+  app.querySelector("#editSub")?.addEventListener("click", (e) => { app.querySelector("#submitF").hidden = false; e.target.hidden = true; });
+  app.querySelector("#submitF")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const d = formData(e.target);
+    const btn = e.target.querySelector("button.btn"); btn.disabled = true;
+    const { data: mineNow } = await sb.from("applications").select("id").eq("task_id", t.id).eq("student_id", p.id).maybeSingle();
+    const { error } = await sb.rpc("submit_work", { app_id: mineNow.id, url: d.url.trim(), note: d.note || null });
+    btn.disabled = false;
+    if (error) return fail(error);
+    toast("Работа сдана. Компания получила сообщение в чате"); viewTask(id);
+  });
+  app.querySelectorAll("[data-revise]").forEach((b) => b.onclick = () => {
+    app.querySelector(`#rq-${b.dataset.revise}`).hidden = false; b.hidden = true;
+  });
+  app.querySelectorAll("form[data-rqform]").forEach((f) => f.onsubmit = async (e) => {
+    e.preventDefault();
+    const { error } = await sb.rpc("request_revision", { app_id: Number(f.dataset.rqform), comment: formData(f).comment });
+    if (error) return fail(error);
+    toast("Студент получил запрос на правки в чате"); viewTask(id);
   });
   app.querySelector("#toggleT")?.addEventListener("click", async () => {
     const { error } = await sb.from("tasks").update({ status: t.status === "open" ? "closed" : "open" }).eq("id", t.id);
@@ -403,10 +471,33 @@ async function viewTask(id) {
   });
 }
 
-function applicantCard(a, review, isOwner) {
+function payoutCard(a, pi, t) {
+  if (!pi) return "";
+  if (pi.received_at) return `<div class="pay-box ok" style="width:100%">✅ Студент подтвердил получение <b>${money(pi.payout_amount)}</b></div>`;
+  if (pi.paid_at) return `<div class="pay-box" style="width:100%">💸 Вы отметили перевод <b>${money(pi.payout_amount)}</b>. Ждём, когда студент подтвердит получение.</div>`;
+  const hasMoney = /\d/.test(t.reward || "");
+  const body = !pi.kaspi_phone
+    ? `<p class="small" style="margin:0">Студент ещё не указал Kaspi для выплат. <a href="#/messages/${a.id}">Попросите в чате</a> добавить номер в профиль: Кабинет → Профиль → «Kaspi для выплат».</p>`
+    : `<div class="pay-grid">
+        <div class="pay-row"><span>Вознаграждение в задаче</span><b>${esc(t.reward || "не указано")}</b></div>
+        <div class="pay-row"><span>Получатель</span><b>${esc(pi.recipient_name)}</b></div>
+        <div class="pay-row"><span>Kaspi по номеру</span><b>${esc(fmtPhone(pi.kaspi_phone))}</b><button type="button" class="linkbtn small" data-copy="${esc(pi.kaspi_phone)}">Копировать</button></div>
+        <div class="pay-row"><span>Код задачи, по желанию<br><small class="muted">впишите в сообщение к переводу, чтобы студент понял, за что деньги</small></span><b>${esc(pi.code)}</b><button type="button" class="linkbtn small" data-copy="${esc(pi.code)}">Копировать</button></div>
+      </div>
+      <form data-payform="${a.id}" class="row" style="margin-top:12px;align-items:flex-end">
+        <div><label for="am-${a.id}" style="margin-top:0">Сумма перевода, ₸</label><input id="am-${a.id}" name="amount" inputmode="numeric" value="${guessAmount(t.reward)}" style="max-width:180px"></div>
+        <button class="btn ok">Я перевёл(а)</button>
+      </form>
+      <p class="small muted" style="margin:8px 0 0">Переведите в своём Kaspi по номеру и нажмите «Я перевёл(а)». Студент подтвердит получение. Платформа деньги не хранит.</p>`;
+  return `${hasMoney ? "" : `<button type="button" class="linkbtn small" data-payopen="${a.id}">Есть денежное вознаграждение? Выплатить</button>`}
+    <div class="pay-box" id="pay-${a.id}" style="width:100%" ${hasMoney ? "" : "hidden"}><b style="display:block;margin-bottom:10px">Выплатить вознаграждение</b>${body}</div>`;
+}
+
+function applicantCard(a, review, isOwner, payout, task) {
   const s = a.student || {};
   const url = safeUrl(s.portfolio_url);
-  const canReview = isOwner && a.status === "accepted" && !review;
+  const canReview = isOwner && ["accepted", "submitted"].includes(a.status) && !review;
+  const work = safeUrl(a.submission_url);
   return `<div class="item" style="align-items:flex-start;flex-direction:column">
     <div class="row between" style="width:100%;align-items:flex-start">
       <div class="row" style="align-items:flex-start;flex:1;min-width:240px">
@@ -423,10 +514,24 @@ function applicantCard(a, review, isOwner) {
       ${isOwner ? `<div class="row">
         <a class="btn sm line" href="#/messages/${a.id}">Чат</a>
         ${a.status === "pending" ? `<button class="btn sm ok" data-accept="${a.id}">Выбрать</button><button class="btn sm bad" data-reject="${a.id}">Отклонить</button>` : ""}
-        ${canReview ? `<button class="btn sm sun" data-review="${a.id}">Завершить и оценить</button>` : ""}
+        ${canReview && a.status === "submitted" ? `<button class="btn sm sun" data-review="${a.id}">Принять и оценить</button><button class="btn sm line" data-revise="${a.id}">Нужны правки</button>` : ""}
       </div>` : ""}
     </div>
+    ${a.status === "accepted" && isOwner ? `<div class="work-box" style="width:100%"><span class="small muted">Студент ещё не сдал работу. Когда сдаст, здесь появится ссылка, а вам придёт сообщение в чат.</span>
+      ${canReview ? ` <button class="linkbtn small" data-review="${a.id}">Работу передали в чате? Завершить и оценить</button>` : ""}</div>` : ""}
+    ${a.status === "revision" ? `<div class="work-box" style="width:100%"><span class="small muted">Отправлено на доработку. Ваш комментарий:</span><p class="small" style="margin:4px 0 0;white-space:pre-wrap">${esc(a.feedback || "")}</p></div>` : ""}
+    ${work && ["submitted", "completed"].includes(a.status) ? `<div class="work-box" style="width:100%">
+      <div class="small muted">${a.status === "submitted" ? `Работа сдана ${fdate(a.submitted_at)}${a.revisions ? `, после правок: ${a.revisions}` : ""}` : "Сданная работа"}</div>
+      <a class="btn sm" href="${esc(work)}" target="_blank" rel="noopener">Открыть работу (${esc(linkLabel(work))})</a>
+      ${a.submission_note ? `<p class="small" style="margin:8px 0 0;white-space:pre-wrap">${esc(a.submission_note)}</p>` : ""}
+    </div>` : ""}
+    ${isOwner && a.status === "submitted" ? `<form data-rqform="${a.id}" id="rq-${a.id}" hidden style="width:100%;border-top:2px dashed var(--line);padding-top:14px;margin-top:6px">
+      <label for="rqt-${a.id}" style="margin-top:0">Что нужно исправить?</label>
+      <textarea id="rqt-${a.id}" name="comment" required minlength="3" maxlength="1000" placeholder="Например: сделайте логотип крупнее и добавьте адрес на второй баннер"></textarea>
+      <div style="height:12px"></div><button class="btn">Отправить на доработку</button>
+    </form>` : ""}
     ${review ? `<div class="review" style="margin-top:4px">${stars(review.rating)}<p>${esc(review.body || "")}</p></div>` : ""}
+    ${isOwner && a.status === "completed" ? payoutCard(a, payout, task) : ""}
     ${canReview ? `<form data-rvform="${a.id}" data-student="${s.id}" id="rv-${a.id}" hidden style="width:100%;border-top:2px dashed var(--line);padding-top:14px;margin-top:6px">
       <b>Как студент справился с задачей?</b>
       <div class="rate" role="radiogroup" aria-label="Оценка">${[5, 4, 3, 2, 1].map((n) => `<input type="radio" id="r${a.id}-${n}" name="rating" value="${n}"><label for="r${a.id}-${n}" title="${n}">★</label>`).join("")}</div>
@@ -475,8 +580,8 @@ async function viewProfile(uid) {
       </div>
     </section>
     ${s.skills || s.about ? `<section class="panel">${s.skills ? `<h3>Навыки</h3>${skillChips(s.skills)}` : ""}${s.about ? `<h3 style="margin-top:20px">О себе</h3><p style="white-space:pre-wrap">${esc(s.about)}</p>` : ""}</section>` : ""}
-    <section class="panel"><h3>Отзывы компаний</h3>
-      ${s.reviews.length ? `<div class="stack">${s.reviews.map((r) => `<div class="review">${stars(r.rating, false)}<p>${esc(r.body || "Без текста")}</p><div class="muted small"><b>${esc(r.company_name)}</b>, задача «${esc(r.task_title)}», ${fdate(r.created_at)}</div></div>`).join("")}</div>`
+    <section class="panel"><h3>Выполненные задачи и отзывы компаний</h3>
+      ${s.reviews.length ? `<div class="stack">${s.reviews.map((r) => `<div class="review">${stars(r.rating, false)}<p>${esc(r.body || "Без текста")}</p><div class="muted small"><b>${esc(r.company_name)}</b>, задача «${esc(r.task_title)}», ${fdate(r.created_at)}</div>${safeUrl(r.work_url) ? `<a class="btn sm line" style="margin-top:8px" href="${esc(safeUrl(r.work_url))}" target="_blank" rel="noopener">Смотреть работу</a>` : ""}</div>`).join("")}</div>`
         : `<p class="muted">Отзывов пока нет. Они появятся после выполненных задач.</p>`}
     </section>
     ${mine ? `<a class="btn line" href="#/me?t=profile">Редактировать профиль</a>` : ""}
@@ -675,7 +780,10 @@ async function viewMe() {
   const tabs = p.role === "company" ? [["tasks", "Мои задачи"], ["profile", "Профиль"]] : [["apps", "Мои отклики"], ["profile", "Профиль"]];
 
   let body = "";
-  if (tab === "profile") body = profileForm(p);
+  if (tab === "profile") {
+    if (p.role === "student") { const { data: pd } = await sb.from("payout_details").select("*").eq("user_id", p.id).maybeSingle(); state.payout = pd; }
+    body = profileForm(p);
+  }
   else if (tab === "tasks") {
     const { data } = await sb.from("tasks").select("*, applications(count)").eq("company_id", p.id).order("created_at", { ascending: false });
     body = `<div class="row between" style="margin-bottom:14px"><span class="muted">${data?.length || 0} ${plural(data?.length || 0, "задача", "задачи", "задач")}</span><a class="btn sm" href="#/new-task">Разместить задачу</a></div>
@@ -684,7 +792,7 @@ async function viewMe() {
   } else {
     const { data } = await sb.from("applications").select("*, task:tasks(*)").eq("student_id", p.id).order("created_at", { ascending: false });
     body = !data?.length ? `<div class="empty">Вы ещё не откликались. <a href="#/tasks">Посмотрите открытые задачи</a></div>` :
-      `<div class="list">${data.map((a) => `<div class="item"><div><a href="#/task/${a.task_id}"><b>${esc(a.task?.title)}</b></a><div class="muted small">${esc(a.task?.company_name || "")}, ${fdate(a.created_at)}</div></div><div class="row">${tag(APP_STATUS[a.status])}<a class="btn sm line" href="#/messages/${a.id}">Чат</a></div></div>`).join("")}</div>`;
+      `<div class="list">${data.map((a) => `<div class="item"><div><a href="#/task/${a.task_id}"><b>${esc(a.task?.title)}</b></a><div class="muted small">${esc(a.task?.company_name || "")}, ${fdate(a.created_at)}</div></div><div class="row">${tag(APP_STATUS[a.status])}${a.paid_at && !a.received_at ? `<a class="btn sm ok" href="#/task/${a.task_id}">💸 Подтвердить получение</a>` : ""}${["accepted", "revision"].includes(a.status) ? `<a class="btn sm sun" href="#/task/${a.task_id}">${a.status === "revision" ? "Сдать исправления" : "Сдать работу"}</a>` : ""}<a class="btn sm line" href="#/messages/${a.id}">Чат</a></div></div>`).join("")}</div>`;
   }
 
   const needsProfile = p.role === "student" ? !p.skills : !p.contact || !p.about || !p.industry;
@@ -720,15 +828,34 @@ function profileForm(p) {
     <label for="b4">Ссылка на портфолио: Behance, GitHub, Google Drive</label><input id="b4" name="portfolio_url" type="url" value="${esc(p.portfolio_url)}" placeholder="https://">
     <label for="b5">О себе</label><textarea id="b5" name="about" placeholder="Чем хотите заниматься, какой опыт есть">${esc(p.about)}</textarea>
     <label class="check"><input type="checkbox" name="is_public" ${p.is_public !== false ? "checked" : ""}> <span>Показывать мой профиль в каталоге студентов. Почта и контакты не публикуются.</span></label>
+    <fieldset class="payout-fs">
+      <legend>Kaspi для выплат</legend>
+      <p class="small muted" style="margin:0">Нужен, если за задачу платят деньгами. Номер увидит только компания, которая приняла вашу работу. Номер карты не нужен.</p>
+      <div class="grid2"><div><label for="k1">Номер телефона в Kaspi</label><input id="k1" name="kaspi_phone" inputmode="tel" placeholder="+7 701 123 45 67" value="${esc(fmtPhone(state.payout?.kaspi_phone))}"></div>
+      <div><label for="k2">Имя получателя, как в Kaspi</label><input id="k2" name="recipient_name" maxlength="60" placeholder="Аружан С." value="${esc(state.payout?.recipient_name || "")}"></div></div>
+    </fieldset>
     <div style="height:18px"></div><button class="btn">Сохранить профиль</button></form>`;
 }
 
 async function saveProfile(e) {
   e.preventDefault();
   const d = formData(e.target);
-  if (state.profile.role === "student") d.is_public = !!e.target.querySelector("[name=is_public]").checked;
+  let payout = null;
+  if (state.profile.role === "student") {
+    d.is_public = !!e.target.querySelector("[name=is_public]").checked;
+    const rawPhone = (d.kaspi_phone || "").trim(), rname = (d.recipient_name || "").trim();
+    delete d.kaspi_phone; delete d.recipient_name;
+    if (rawPhone || rname) {
+      const ph = normPhone(rawPhone);
+      if (!ph) return toast("Проверьте номер Kaspi: нужен казахстанский номер, например +7 701 123 45 67", true);
+      if (rname.length < 2) return toast("Укажите имя получателя, как оно показано в Kaspi", true);
+      payout = { user_id: state.profile.id, kaspi_phone: ph, recipient_name: rname, updated_at: new Date().toISOString() };
+    } else payout = "delete";
+  }
   const { error } = await sb.from("profiles").update(d).eq("id", state.profile.id);
   if (error) return fail(error);
+  if (payout === "delete") await sb.from("payout_details").delete().eq("user_id", state.profile.id);
+  else if (payout) { const { error: e2 } = await sb.from("payout_details").upsert(payout); if (e2) return fail(e2); }
   await loadSession(); toast("Профиль сохранён"); viewMe();
 }
 
@@ -847,7 +974,7 @@ async function viewAdmin() {
   } else if (tab === "apps") {
     const { data } = await sb.from("applications").select("*, student:profiles!applications_student_id_fkey(full_name,email), task:tasks(title,company_name)").order("created_at", { ascending: false });
     body = `<div class="tablewrap"><table><tr><th>Дата</th><th>Студент</th><th>Задача</th><th>Компания</th><th>Статус</th></tr>
-      ${(data || []).map((a) => `<tr><td>${fdate(a.created_at)}</td><td>${esc(a.student?.full_name)}<div class="muted small">${esc(a.student?.email)}</div></td><td><a href="#/task/${a.task_id}">${esc(a.task?.title)}</a></td><td>${esc(a.task?.company_name)}</td><td>${tag(APP_STATUS[a.status])}</td></tr>`).join("")}</table></div>
+      ${(data || []).map((a) => `<tr><td>${fdate(a.created_at)}</td><td>${esc(a.student?.full_name)}<div class="muted small">${esc(a.student?.email)}</div></td><td><a href="#/task/${a.task_id}">${esc(a.task?.title)}</a></td><td>${esc(a.task?.company_name)}</td><td>${tag(APP_STATUS[a.status])}${safeUrl(a.submission_url) ? `<div class="small" style="margin-top:4px"><a href="${esc(safeUrl(a.submission_url))}" target="_blank" rel="noopener">работа</a></div>` : ""}</td></tr>`).join("")}</table></div>
       ${!data?.length ? `<div class="empty">Откликов пока нет</div>` : ""}`;
   } else if (tab === "users") {
     const [{ data }, { data: adm }] = await Promise.all([
@@ -899,6 +1026,8 @@ async function viewAdmin() {
       <div class="kpi"><span>Задач</span><b>${s.tasks}</b></div>
       <div class="kpi"><span>Откликов</span><b>${s.applications}</b></div>
       <div class="kpi hl"><span>Успешных подборов</span><b>${s.accepted}</b></div>
+      <div class="kpi"><span>Работ сдано</span><b>${s.submitted ?? 0}</b></div>
+      ${s.payouts != null ? `<div class="kpi hl"><span>Выплачено студентам</span><b>${money(s.payouts_sum)}</b></div><div class="kpi"><span>Выплат подтверждено</span><b>${s.payouts}${s.payouts_pending ? ` <small style="font-size:13px;color:var(--warn)">+${s.payouts_pending} ждут</small>` : ""}</b></div>` : ""}
       <div class="kpi"><span>Выполнено задач</span><b>${s.completed}</b></div>
       <div class="kpi"><span>Средняя оценка</span><b>${s.avg_rating ?? "—"}</b></div>
       <div class="kpi"><span>Отзывов</span><b>${s.reviews}</b></div>
